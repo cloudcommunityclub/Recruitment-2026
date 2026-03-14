@@ -1,0 +1,61 @@
+name: Auto Label Overdue Issues
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+jobs:
+  check-issues:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: read
+
+    steps:
+      - name: Check for overdue issues and apply label
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const HOURS_THRESHOLD = 48;
+            const OVERDUE_LABEL = 'OVERDUE';
+            const { owner, repo } = context.repo;
+            
+            const cutoffDate = new Date();
+            cutoffDate.setHours(cutoffDate.getHours() - HOURS_THRESHOLD);
+            
+            const issues = await github.rest.issues.listForRepo({
+              owner, repo, state: 'open', per_page: 100 
+            });
+            
+            for (const issue of issues.data) {
+              if (issue.pull_request) continue; 
+              
+              const comments = await github.rest.issues.listComments({
+                owner, repo, issue_number: issue.number, per_page: 1 
+              });
+              
+              const lastActivityDate = comments.data.length > 0
+                ? new Date(comments.data[0].created_at)
+                : new Date(issue.created_at);
+              
+              const isOverdue = lastActivityDate < cutoffDate;
+              const hasOverdueLabel = issue.labels.some(label => 
+                label.name === OVERDUE_LABEL || label === OVERDUE_LABEL
+              );
+              
+              if (isOverdue && !hasOverdueLabel) {
+                await github.rest.issues.addLabels({
+                  owner, repo, issue_number: issue.number, labels: [OVERDUE_LABEL]
+                });
+                console.log(`Applied "${OVERDUE_LABEL}" label to issue #${issue.number}: "${issue.title}"`);
+              } 
+              else if (!isOverdue && hasOverdueLabel) {
+                await github.rest.issues.removeLabel({
+                  owner, repo, issue_number: issue.number, name: OVERDUE_LABEL
+                });
+                console.log(`Removed "${OVERDUE_LABEL}" label from issue #${issue.number}`);
+              }
+            }
+            
+            console.log(`\nScan complete!`);
